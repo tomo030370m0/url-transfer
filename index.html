@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>URL転送</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: sans-serif; margin: 0; padding: 16px; background: #f7f7f7; color: #222; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  input[type="text"], input[type="password"] { width: 100%; font-size: 16px; padding: 12px; border: 1px solid #ccc; border-radius: 8px; margin-bottom: 10px; }
+  button { font-size: 16px; padding: 12px 16px; border: none; border-radius: 8px; background: #1a73e8; color: #fff; width: 100%; }
+  button.sub { background: #eee; color: #333; width: auto; font-size: 13px; padding: 6px 10px; }
+  button.danger { background: #d93025; }
+  .item { border-bottom: 1px solid #eee; padding: 10px 0; }
+  .item:last-child { border-bottom: none; }
+  .item a { word-break: break-all; font-size: 15px; color: #1a73e8; }
+  .meta { font-size: 12px; color: #888; margin-top: 4px; display: flex; justify-content: space-between; align-items: center; }
+  .note { font-size: 12px; color: #888; }
+  #status { font-size: 13px; color: #1a73e8; min-height: 18px; margin-top: 8px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<div id="setup" class="card hidden">
+  <h1>合言葉の入力</h1>
+  <p class="note">初回だけ、合言葉を入力してください。この端末に保存されます。</p>
+  <input type="password" id="keyInput" placeholder="合言葉">
+  <button id="saveKey">保存して開始</button>
+</div>
+
+<div id="main" class="hidden">
+  <div class="card">
+    <h1>URLを送る</h1>
+    <input type="text" id="urlInput" placeholder="https://..." inputmode="url">
+    <button id="sendBtn">送信</button>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <h1>届いたURL</h1>
+    <div id="list"><p class="note">まだありません</p></div>
+    <p class="note">タップで開けます。10分たつと自動で消えます。</p>
+    <button class="danger" id="clearBtn">全部削除</button>
+  </div>
+
+  <p class="note"><a href="#" id="changeKey">合言葉を変更する</a></p>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+  const firebaseConfig = {
+    apiKey: "AIzaSyDUOymmr4KoUKTunxiv5uRBKqEvd1rNlOE",
+    authDomain: "url-transfer-app.firebaseapp.com",
+    databaseURL: "https://url-transfer-app-default-rtdb.firebaseio.com",
+    projectId: "url-transfer-app"
+  };
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+
+  const TEN_MIN = 10 * 60 * 1000;
+  let roomRef = null;
+
+  const setupEl = document.getElementById('setup');
+  const mainEl = document.getElementById('main');
+
+  function start(key) {
+    roomRef = db.ref('rooms/' + key + '/urls');
+    setupEl.classList.add('hidden');
+    mainEl.classList.remove('hidden');
+    listen();
+    setInterval(cleanup, 20000);
+  }
+
+  function listen() {
+    roomRef.on('value', (snap) => {
+      const data = snap.val() || {};
+      const entries = Object.entries(data)
+        .map(([id, v]) => ({ id, url: v.url, ts: v.ts }))
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, 5);
+      render(entries);
+      cleanupFrom(data);
+    });
+  }
+
+  function cleanupFrom(data) {
+    const now = Date.now();
+    Object.entries(data || {}).forEach(([id, v]) => {
+      if (v && v.ts && now - v.ts > TEN_MIN) {
+        roomRef.child(id).remove();
+      }
+    });
+  }
+
+  function cleanup() {
+    roomRef.once('value').then((snap) => cleanupFrom(snap.val() || {}));
+  }
+
+  function render(entries) {
+    const list = document.getElementById('list');
+    list.textContent = '';
+    if (!entries.length) {
+      const p = document.createElement('p');
+      p.className = 'note';
+      p.textContent = 'まだありません';
+      list.appendChild(p);
+      return;
+    }
+    entries.forEach((e) => {
+      const div = document.createElement('div');
+      div.className = 'item';
+      const a = document.createElement('a');
+      a.href = e.url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = e.url;
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const time = document.createElement('span');
+      time.textContent = new Date(e.ts).toLocaleTimeString('ja-JP');
+      const del = document.createElement('button');
+      del.className = 'sub';
+      del.textContent = '削除';
+      del.onclick = () => roomRef.child(e.id).remove();
+      meta.appendChild(time);
+      meta.appendChild(del);
+      div.appendChild(a);
+      div.appendChild(meta);
+      list.appendChild(div);
+    });
+  }
+
+  document.getElementById('sendBtn').onclick = () => {
+    const input = document.getElementById('urlInput');
+    const status = document.getElementById('status');
+    let url = input.value.trim();
+    if (!url) { status.textContent = 'URLを入力してください'; return; }
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    roomRef.push({ url: url, ts: Date.now() })
+      .then(() => { input.value = ''; status.textContent = '送信しました'; })
+      .catch((err) => { status.textContent = '送信エラー: ' + err.message; });
+  };
+
+  document.getElementById('clearBtn').onclick = () => {
+    if (confirm('全部削除しますか？')) roomRef.remove();
+  };
+
+  document.getElementById('saveKey').onclick = () => {
+    const key = document.getElementById('keyInput').value.trim();
+    if (key.length < 20) { alert('合言葉が短すぎます'); return; }
+    localStorage.setItem('roomKey', key);
+    start(key);
+  };
+
+  document.getElementById('changeKey').onclick = (e) => {
+    e.preventDefault();
+    localStorage.removeItem('roomKey');
+    location.reload();
+  };
+
+  const saved = localStorage.getItem('roomKey');
+  if (saved) start(saved); else setupEl.classList.remove('hidden');
+</script>
+</body>
+</html>
