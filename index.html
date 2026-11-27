@@ -159,10 +159,21 @@
   document.getElementById('changeKey').onclick = (e) => {
     e.preventDefault();
     localStorage.removeItem('roomKey');
+    sessionStorage.removeItem('roomKey');
     location.reload();
   };
 
-  const saved = localStorage.getItem('roomKey');
+  // URLの # の後ろに合言葉が付いていたら、それを使う（QRコード用）
+  // この場合はタブを閉じると消える保存のしかたにする
+  if (location.hash.length > 20) {
+    const k = decodeURIComponent(location.hash.slice(1)).trim();
+    if (k.length >= 20) {
+      sessionStorage.setItem('roomKey', k);
+      history.replaceState(null, '', location.pathname);
+    }
+  }
+
+  const saved = sessionStorage.getItem('roomKey') || localStorage.getItem('roomKey');
   if (saved) start(saved); else setupEl.classList.remove('hidden');
 </script>
 </body>
